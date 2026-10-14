@@ -80,7 +80,7 @@ CHURN = {                                   # monthly allocation churn
     "withdraw_cured": True,                 # [L] cured accounts go back to lender
     "random_recall_pct": 0.03,              # [G]
     "book_size_band": 0.08,                 # [G] new allocations keep book within +/-8%
-    "new_alloc_bucket_mix": {"X": 0.60, "B1": 0.40},   # [G]
+    "new_alloc_bucket_mix": "opening",  # new allocations follow each product's OPENING_BUCKET_MIX
 }
 
 # ------------------------------------------------------- D. Outcomes
@@ -92,8 +92,8 @@ PRODUCT_RESOLUTION_MULT = {                 # [G]
 
 PAY_TYPES = ["Norm", "Stab", "RB", "RF", "Part", "Settle"]
 PAY_TYPE_MIX = {   # [G] mix among PAYING accounts, by bucket
-    "X":   {"Norm": 0.70, "Stab": 0.20, "RB": 0.00, "RF": 0.05, "Part": 0.05, "Settle": 0.00},
-    "B1":  {"Norm": 0.30, "Stab": 0.40, "RB": 0.15, "RF": 0.08, "Part": 0.07, "Settle": 0.00},
+    "X":   {"Norm": 0.90, "Stab": 0.00, "RB": 0.00, "RF": 0.05, "Part": 0.05, "Settle": 0.00},
+    "B1":  {"Norm": 0.45, "Stab": 0.40, "RB": 0.00, "RF": 0.08, "Part": 0.07, "Settle": 0.00},
     "B2":  {"Norm": 0.15, "Stab": 0.35, "RB": 0.25, "RF": 0.12, "Part": 0.10, "Settle": 0.03},
     "B3":  {"Norm": 0.08, "Stab": 0.30, "RB": 0.25, "RF": 0.15, "Part": 0.12, "Settle": 0.10},
     "NPA": {"Norm": 0.02, "Stab": 0.10, "RB": 0.10, "RF": 0.20, "Part": 0.18, "Settle": 0.40},
@@ -167,7 +167,7 @@ FORCED_CAST = {                     # gives the dashboard a story
 VISIT_PROB = {"X": 0.05, "B1": 0.20, "B2": 0.55, "B3": 0.70, "NPA": 0.70}   # [G]
 VISITS_PER_VISITED_ACCOUNT = 1.5    # [G] revisits
 VISITS_PER_FOS_DAY = (5, 8)         # [L]
-VISIT_UPLIFT_B2PLUS = 0.10          # [G] added to resolution for visited B2+ accounts
+VISIT_ODDS_MULT_B2PLUS = 1.8        # [G] a visit multiplies the odds of resolving (B2+), scaled by FOS skill
 VISIT_OUTCOME_MIX = {               # [G]
     "met_ptp": 0.30, "met_refused": 0.10, "not_met_locked": 0.35,
     "shifted": 0.10, "third_party_met": 0.15,
@@ -252,6 +252,50 @@ RESPONSIVENESS_SD = 1.0             # [G] latent willingness/ability to pay, N(0
 PREFERRED_PAY_MODE = {              # [G]
     "UPI": 0.35, "NACH": 0.30, "Cash": 0.15, "Cheque": 0.10, "NEFT": 0.10,
 }
+
+# ------------------------------------------------------- P. Monthly simulation (step 3)
+SIM_SEED_OFFSET = 1                 # step 3 uses SEED + 1, so editing step 3 never changes step 2 output
+LATENT_PERSISTENCE = 0.90           # [G] month-to-month persistence of hidden willingness (AR(1))
+BETA_LATENT = 1.0                   # [G] effect of hidden willingness on the log-odds of resolving
+CALLER_SKILL_BETA = 2.0             # [G] log-odds += 2 x ln(skill): star 1.35 -> odds x1.8, weak 0.72 -> odds x0.5
+ALLOCATION_TENURE_MONTHS = 3        # [L] lenders allocate for ~90 days, then recall accounts not resolved that month
+RESOLVE_CAP = 0.98
+RESOLVING_TYPES = ["Norm", "Stab", "RB", "Settle"]
+B2PLUS = ["B2", "B3", "NPA"]
+
+# PTPs
+PTP_PRIOR_BROKEN_LAMBDA = {"X": 0.15, "B1": 0.20, "B2": 0.25, "B3": 0.30, "NPA": 0.35}   # [G] broken PTPs before a payer finally pays (divided by caller skill)
+PTP_UNRESOLVED_LAMBDA = {"X": 0.32, "B1": 0.32, "B2": 0.26, "B3": 0.20, "NPA": 0.13}     # [G] empty promises by reachable non-payers
+PTP_UNWILLING_BETA = 0.7            # [G] less willing borrowers make more empty promises: lambda x exp(-0.7 z)
+PTP_PARTIAL_PAYER_EXTRA_LAMBDA = 0.2   # [G]
+PTP_PARTLY_KEPT_RESOLVED_PCT = 0.08    # [G] payer promised more than they finally paid
+ASK_FULL_OVERDUE_PCT = 0.40         # [G] broken PTPs where the promise was the full overdue (else 1 EMI)
+
+# Calls (PTP and PAID calls are placed from events; other attempts drawn from R_CODE_MIX x these weights)
+R_CODE_WEIGHT_RESOLVED = {"CB": 1.5, "RNR": 0.6, "SWO": 0.6, "NC": 0.8, "RTP": 0.3, "WN": 0.5}     # [G]
+R_CODE_WEIGHT_UNRESOLVED = {"CB": 0.8, "RNR": 1.4, "SWO": 1.3, "NC": 1.2, "RTP": 1.6, "WN": 1.0}   # [G]
+UNREACHABLE_BASE = -0.3            # [G] non-payer unreachable all month with prob sigmoid(base - beta x z)
+UNREACHABLE_BETA = 1.0              # [G] so unreachability is concentrated in unwilling borrowers
+NONCONTACT_CODES = ["RNR", "SWO", "NC", "WN"]
+PAID_VERIFY_CALL_PCT = 0.70         # [G] payer gets a "PAID" verification call
+FALSE_PAID_CLAIM_PCT = 0.05         # [G] non-payer claims "already paid"
+CONTACT_CODES = ["PTP", "CB", "RTP", "PAID"]   # right-party contact
+CALL_HOURS = (9, 19)
+VISIT_HOURS = (10, 18)
+VISIT_OUTCOME_WEIGHT_RESOLVED = {"met_ptp": 2.0, "met_refused": 0.4, "not_met_locked": 0.8, "shifted": 0.5, "third_party_met": 1.0}     # [G]
+VISIT_OUTCOME_WEIGHT_UNRESOLVED = {"met_ptp": 0.7, "met_refused": 1.5, "not_met_locked": 1.2, "shifted": 1.3, "third_party_met": 1.0}   # [G]
+
+# Payments
+NPA_EXTRA_RECALL_PCT = 0.03         # [G] lenders pull back aged NPA accounts on top of CHURN random recall
+
+CARD_DAY_MIX = {"before_due": 0.70, "post_cycle": 0.15, "anytime": 0.15}   # [G]
+PAY_MODE_STICKINESS = 0.80          # [G] payments made in the account's preferred mode
+REVERSAL_DAYS = (3, 10)             # [L] bounce reported 3-10 days after payment
+LENDER_FILE_DATE_SHIFT = (1, 3)     # [G] lender file date differs by 1-3 days
+
+# Early-warning thresholds (used by the roll-forward adders in section E)
+RNR_STREAK_THRESHOLD = 5
+BROKEN_PTP_THRESHOLD = 2
 
 # ======================================================= validation
 def working_days(month):

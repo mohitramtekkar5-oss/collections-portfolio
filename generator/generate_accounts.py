@@ -10,7 +10,8 @@ Builds the opening book for the first report month (April 2026):
   output/dictionary/agents_dictionary.csv
 
 Run from the project root:  py -m generator.generate_accounts
-Every number comes from generator/params.py.
+Every number comes from generator/params.py. Names come from generator/names.py.
+make_account() is reused by step 3 for new monthly allocations.
 """
 import math
 from datetime import date, timedelta
@@ -21,6 +22,7 @@ import pandas as pd
 from faker import Faker
 
 from generator import params as P
+from generator.names import FIRST_NAMES, SURNAMES
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_CLEAN = ROOT / "output" / "clean"
@@ -42,6 +44,7 @@ def check_params():
     for lender in P.LENDERS:
         if P.LENDERS[lender]["product"] != "Card":
             assert lender in P.LOAN_ACCOUNT_PREFIX, f"LOAN_ACCOUNT_PREFIX missing {lender}"
+    assert len(set(FIRST_NAMES)) == len(FIRST_NAMES), "duplicate in FIRST_NAMES"
 
 
 def weighted_choice(rng, mapping, size=None):
@@ -53,6 +56,14 @@ def weighted_choice(rng, mapping, size=None):
     if size is None:
         return keys[int(picks)]
     return [keys[int(i)] for i in picks]
+
+
+def first_name(rng):
+    return FIRST_NAMES[int(rng.integers(len(FIRST_NAMES)))]
+
+
+def surname(rng):
+    return SURNAMES[int(rng.integers(len(SURNAMES)))]
 
 
 def random_date(rng, start, end):
@@ -122,15 +133,15 @@ def draw_skill(rng):
 
 
 # ---------------------------------------------------------------- agents
-def build_agents(rng, fake):
+def build_agents(rng):
     public, latent = [], []
     used_first = set()
 
     def new_name():
         # Unique first names, so a short name like "DHIRAJ" maps to exactly one agent.
         while True:
-            first, last = fake.first_name(), fake.last_name()
-            if first not in used_first and " " not in first:
+            first, last = first_name(rng), surname(rng)
+            if first not in used_first:
                 used_first.add(first)
                 return first, last
 
@@ -146,13 +157,11 @@ def build_agents(rng, fake):
         latent.append({"agent_id": agent_id, "profile": profile,
                        "skill_start": s_start, "skill_end": s_end})
 
-    # Team leads
     for tl_id in P.TEAM_LEAD_SCOPE:
         add(tl_id, "TEAM_LEAD", None, None, None, "lead", None, None, random_date(rng, join_lo, join_hi))
 
     caller_tl = next(t for t, s in P.TEAM_LEAD_SCOPE.items() if s["role"] == "TELECALLER")
 
-    # Tele-callers, one desk per product
     cast_done = set()
     n = 0
     for product, count in P.CALLER_DESK.items():
@@ -175,7 +184,6 @@ def build_agents(rng, fake):
                     break
             add(f"TC{n:02d}", "TELECALLER", product, None, caller_tl, profile, s_start, s_end, join)
 
-    # Field officers, by region
     cast_done = set()
     n = 0
     for region, cfg in P.REGIONS.items():
@@ -196,6 +204,67 @@ def build_agents(rng, fake):
     return pd.DataFrame(public), pd.DataFrame(latent)
 
 
+# ---------------------------------------------------------------- one account
+def make_account(rng, fake, seq, lender, bucket, region, caller_id, fos_id, alloc_month, used):
+    """Build one account row plus its hidden traits. `used` holds sets of issued numbers."""
+    cfg = P.LENDERS[lender]
+    product = cfg["product"]
+    city = weighted_choice(rng, P.REGION_CITIES[region])
+
+    sigma = math.log(cfg["pos_max"] / cfg["pos_min"]) / P.POS_SIGMA_DIVISOR
+    pos = int(round(float(np.clip(rng.lognormal(math.log(cfg["pos_median"]), sigma),
+                                  cfg["pos_min"], cfg["pos_max"]))))
+    tos = int(round(pos * rng.uniform(*cfg["tos_pos"])))
+    if product == "Card":
+        emi = int(round(tos * cfg["min_due_pct_of_tos"]))      # minimum amount due
+        account_no = fake_card_number(rng, used["cards"])
+    else:
+        emi = int(round(pos * cfg["emi_pct_of_pos"]))
+        account_no = fake_loan_number(rng, used["loans"], P.LOAN_ACCOUNT_PREFIX[lender])
+
+    # EMIs overdue follows from DPD, so the two always agree
+    lo, hi = P.DPD_RANGE[bucket]
+    dpd = int(rng.integers(lo, hi + 1))
+    e_lo, e_hi = P.EMIS_OVERDUE[bucket]
+    emis_overdue = min(max(math.ceil(dpd / 30), e_lo), e_hi)
+    overdue = min(emi * emis_overdue, tos)
+
+    first, last = first_name(rng), surname(rng)
+    co_app = None
+    if rng.random() < P.CO_APPLICANT_PCT[product]:
+        co_last = last if rng.random() < P.CO_APPLICANT_SAME_SURNAME_PCT else surname(rng)
+        co_app = f"{first_name(rng)} {co_last}"
+    enterprise = None
+    if product == "Business":
+        enterprise = f"{last} {P.ENTERPRISE_SUFFIXES[int(rng.integers(len(P.ENTERPRISE_SUFFIXES)))]}"
+
+    account_id = f"A{seq:05d}"
+    row = {
+        # identity
+        "account_id": account_id, "lender": lender, "product": product, "account_no": account_no,
+        # borrower
+        "borrower_name": f"{first} {last}", "co_applicant_name": co_app, "enterprise_name": enterprise,
+        "mobile": fake_mobile(rng, used["mobiles"]),
+        "address": f"{fake.street_address().replace(chr(10), ', ')}, {city}",
+        "city": city, "region": region, "state": P.STATE,
+        "pincode": P.PINCODE_PREFIX[city] + f"{int(rng.integers(1, 100)):03d}",
+        # exposure
+        "pos": pos, "tos": tos, "emi": emi,
+        # delinquency
+        "dpd": dpd, "bucket": bucket, "emis_overdue": emis_overdue, "overdue_amount": overdue,
+        # allocation
+        "allocation_month": alloc_month,
+        "assigned_caller_id": caller_id, "assigned_fos_id": fos_id,
+    }
+    latent = {
+        "account_id": account_id,
+        "latent_responsiveness": round(float(rng.normal(0, P.RESPONSIVENESS_SD)), 3),
+        "latent_habitual_last_week": bool(rng.random() < P.HABITUAL_LAST_WEEK_PCT),
+        "latent_preferred_pay_mode": weighted_choice(rng, P.PREFERRED_PAY_MODE),
+    }
+    return row, latent
+
+
 # ---------------------------------------------------------------- accounts
 def build_accounts(rng, fake, agents):
     callers_by_desk = (agents[agents.role == "TELECALLER"]
@@ -206,77 +275,20 @@ def build_accounts(rng, fake, agents):
     first_month = P.REPORT_MONTHS[0]
 
     rows, latent = [], []
-    used_mobiles, used_cards, used_loans = set(), set(), set()
+    used = {"mobiles": set(), "cards": set(), "loans": set()}
     seq = 0
-
     for lender, cfg in P.LENDERS.items():
         product, n = cfg["product"], cfg["opening_accounts"]
         buckets = weighted_choice(rng, P.OPENING_BUCKET_MIX[product], n)
         regions = weighted_choice(rng, region_share, n)
-        sigma = math.log(cfg["pos_max"] / cfg["pos_min"]) / P.POS_SIGMA_DIVISOR
-        pos_arr = np.clip(rng.lognormal(math.log(cfg["pos_median"]), sigma, n),
-                          cfg["pos_min"], cfg["pos_max"])
         callers = callers_by_desk[product]
-
         for i in range(n):
             seq += 1
-            bucket, region = buckets[i], regions[i]
-            city = weighted_choice(rng, P.REGION_CITIES[region])
-
-            # Exposure
-            pos = int(round(float(pos_arr[i])))
-            tos = int(round(pos * rng.uniform(*cfg["tos_pos"])))
-            if product == "Card":
-                emi = int(round(tos * cfg["min_due_pct_of_tos"]))      # minimum amount due
-                account_no = fake_card_number(rng, used_cards)
-            else:
-                emi = int(round(pos * cfg["emi_pct_of_pos"]))
-                account_no = fake_loan_number(rng, used_loans, P.LOAN_ACCOUNT_PREFIX[lender])
-
-            # Delinquency: EMIs overdue follows from DPD, so the two always agree
-            lo, hi = P.DPD_RANGE[bucket]
-            dpd = int(rng.integers(lo, hi + 1))
-            e_lo, e_hi = P.EMIS_OVERDUE[bucket]
-            emis_overdue = min(max(math.ceil(dpd / 30), e_lo), e_hi)
-            overdue = min(emi * emis_overdue, tos)
-
-            # People
-            first, last = fake.first_name(), fake.last_name()
-            borrower = f"{first} {last}"
-            co_app = None
-            if rng.random() < P.CO_APPLICANT_PCT[product]:
-                co_last = last if rng.random() < P.CO_APPLICANT_SAME_SURNAME_PCT else fake.last_name()
-                co_app = f"{fake.first_name()} {co_last}"
-            enterprise = None
-            if product == "Business":
-                enterprise = f"{last} {rng.choice(P.ENTERPRISE_SUFFIXES)}"
-
-            rows.append({
-                # identity
-                "account_id": f"A{seq:05d}", "lender": lender, "product": product,
-                "account_no": account_no,
-                # borrower
-                "borrower_name": borrower, "co_applicant_name": co_app, "enterprise_name": enterprise,
-                "mobile": fake_mobile(rng, used_mobiles),
-                "address": f"{fake.street_address().replace(chr(10), ', ')}, {city}",
-                "city": city, "region": region, "state": P.STATE,
-                "pincode": P.PINCODE_PREFIX[city] + f"{int(rng.integers(1, 100)):03d}",
-                # exposure
-                "pos": pos, "tos": tos, "emi": emi,
-                # delinquency
-                "dpd": dpd, "bucket": bucket, "emis_overdue": emis_overdue, "overdue_amount": overdue,
-                # allocation
-                "allocation_month": first_month,
-                "assigned_caller_id": callers[i % len(callers)],
-                "assigned_fos_id": str(rng.choice(fos_by_region[region])),
-            })
-            latent.append({
-                "account_id": f"A{seq:05d}",
-                "latent_responsiveness": round(float(rng.normal(0, P.RESPONSIVENESS_SD)), 3),
-                "latent_habitual_last_week": bool(rng.random() < P.HABITUAL_LAST_WEEK_PCT),
-                "latent_preferred_pay_mode": weighted_choice(rng, P.PREFERRED_PAY_MODE),
-            })
-
+            fos = fos_by_region[regions[i]][int(rng.integers(len(fos_by_region[regions[i]])))]
+            row, lat = make_account(rng, fake, seq, lender, buckets[i], regions[i],
+                                    callers[i % len(callers)], fos, first_month, used)
+            rows.append(row)
+            latent.append(lat)
     return pd.DataFrame(rows), pd.DataFrame(latent)
 
 
@@ -286,7 +298,7 @@ ACCOUNTS_DICT = [
     ("lender", "text", "Fictional lender that allocated the account."),
     ("product", "text", "Card, Home, Education, Business or Personal."),
     ("account_no", "text", "Lender account number. Cards: 16 digits, prefix 9, deliberately fails Luhn. Loans: lender prefix + 10 digits. Store as text, never as a number."),
-    ("borrower_name", "text", "Fake name (Faker en_IN)."),
+    ("borrower_name", "text", "Fictional name built from Indian name pools."),
     ("co_applicant_name", "text", "Co-applicant, if any (always for Education, often for Home)."),
     ("enterprise_name", "text", "Business name for Business loans."),
     ("mobile", "text", "10 digits starting 1-5, so it can never be a real Indian mobile number."),
@@ -295,10 +307,10 @@ ACCOUNTS_DICT = [
     ("region", "text", "Operating region: Mumbai, Thane, Pune or Nashik."),
     ("state", "text", "Always Maharashtra."),
     ("pincode", "text", "Real 3-digit postal zone prefix for the city plus 3 random digits."),
-    ("pos", "integer (INR)", "Principal outstanding."),
+    ("pos", "integer (INR)", "Principal outstanding at allocation."),
     ("tos", "integer (INR)", "Total outstanding = POS plus interest, charges and fees."),
     ("emi", "integer (INR)", "Monthly instalment. For cards: minimum amount due (5% of TOS)."),
-    ("dpd", "integer (days)", "Days past due at month start."),
+    ("dpd", "integer (days)", "Days past due at allocation."),
     ("bucket", "text", "Agency operational bucket: X 1-30, B1 31-60, B2 61-90, B3 91-120, NPA 121+ DPD. Not the RBI asset classification (term-loan NPA = 90+ DPD)."),
     ("emis_overdue", "integer", "Instalments overdue = ceil(DPD / 30), capped at 12."),
     ("overdue_amount", "integer (INR)", "EMI x EMIs overdue, capped at TOS."),
@@ -308,7 +320,7 @@ ACCOUNTS_DICT = [
 ]
 AGENTS_DICT = [
     ("agent_id", "text", "TL = team lead, TC = tele-caller, FO = field officer."),
-    ("agent_name", "text", "Fake full name. First names are unique so short names map to one agent."),
+    ("agent_name", "text", "Fictional full name. First names are unique so short names map to one agent."),
     ("short_name", "text", "Upper-case first name, as agents often appear in raw lender files."),
     ("role", "text", "TEAM_LEAD, TELECALLER or FOS."),
     ("desk_product", "text", "Product desk for tele-callers."),
@@ -326,23 +338,19 @@ def write_dictionary(entries, path):
 def summarise(agents, accounts):
     print(f"\nAgents: {len(agents)}  ->  {agents.role.value_counts().to_dict()}")
     print(f"Accounts: {len(accounts)}")
-
     print("\nAccounts by lender:")
     print(accounts.lender.value_counts().to_string())
-
     print("\nBucket mix by product (share of accounts):")
     mix = pd.crosstab(accounts["product"], accounts["bucket"], normalize="index")
     print(mix[P.BUCKETS].round(2).to_string())
-
     print("\nPOS by product (INR):")
     print(accounts.groupby("product")["pos"].describe(percentiles=[0.5])[["min", "50%", "max"]]
           .round(0).astype(int).to_string())
-
     print("\nRegion share:")
     print(accounts.region.value_counts(normalize=True).round(3).to_string())
-
     print("\nAccounts per tele-caller:")
     print(accounts.assigned_caller_id.value_counts().sort_index().to_string())
+    print("\nSample names:", ", ".join(accounts.borrower_name.head(6)))
 
     cards = accounts.loc[accounts["product"] == "Card", "account_no"]
     checks = {
@@ -364,10 +372,10 @@ def summarise(agents, accounts):
 def main():
     check_params()
     rng = np.random.default_rng(P.SEED)
-    fake = Faker(P.FAKER_LOCALE)
+    fake = Faker(P.FAKER_LOCALE)          # used only for street addresses
     fake.seed_instance(P.SEED)
 
-    agents, agents_latent = build_agents(rng, fake)
+    agents, agents_latent = build_agents(rng)
     accounts, accounts_latent = build_accounts(rng, fake, agents)
 
     OUT_CLEAN.mkdir(parents=True, exist_ok=True)
