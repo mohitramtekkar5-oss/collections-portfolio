@@ -206,6 +206,53 @@ CARD_FAIL_LUHN = True                   # generated card numbers deliberately fa
 FAKER_LOCALE = "en_IN"
 
 
+# ------------------------------------------------------- N. Account generation
+REGION_CITIES = {                   # [G] city within each region, with weights
+    "Mumbai": {"Mumbai": 1.00},
+    "Thane":  {"Thane": 0.35, "Kalyan": 0.20, "Dombivli": 0.15, "Navi Mumbai": 0.20, "Bhiwandi": 0.10},
+    "Pune":   {"Pune": 0.70, "Pimpri-Chinchwad": 0.30},
+    "Nashik": {"Nashik": 0.85, "Malegaon": 0.15},
+}
+PINCODE_PREFIX = {                  # [L] first 3 digits of the real postal zone; last 3 are random
+    "Mumbai": "400", "Thane": "400", "Kalyan": "421", "Dombivli": "421", "Navi Mumbai": "400",
+    "Bhiwandi": "421", "Pune": "411", "Pimpri-Chinchwad": "411", "Nashik": "422", "Malegaon": "423",
+}
+STATE = "Maharashtra"
+
+CALLER_DESK = {                     # tele-callers per product desk; must add up to TELECALLERS
+    "Card": 3, "Home": 1, "Education": 2, "Business": 2, "Personal": 2,
+}
+CALLER_CAST_DESK = {"star_caller": "Card", "weak_caller": "Business", "trainee_caller": "Personal"}
+FOS_CAST_REGION = {"star_fos": "Mumbai", "weak_fos": "Thane"}
+TEAM_LEAD_SCOPE = {                 # which team lead manages whom
+    "TL01": {"role": "TELECALLER", "regions": None},
+    "TL02": {"role": "FOS", "regions": ["Mumbai", "Nashik"]},
+    "TL03": {"role": "FOS", "regions": ["Thane", "Pune"]},
+}
+TRAINEE_JOIN_DATE = (2026, 3, 16)
+AGENT_JOIN_RANGE = ((2022, 1, 1), (2025, 12, 31))
+
+CO_APPLICANT_PCT = {                # [G] share of accounts with a co-applicant
+    "Home": 0.60, "Education": 1.00, "Business": 0.00, "Personal": 0.10, "Card": 0.00,
+}
+CO_APPLICANT_SAME_SURNAME_PCT = 0.80   # [G] spouse / parent
+ENTERPRISE_SUFFIXES = [
+    "Traders", "Enterprises", "Textiles", "Auto Spares", "Foods", "Hardware",
+    "Logistics", "Electricals", "Fabricators", "Medical Stores",
+]
+LOAN_ACCOUNT_PREFIX = {             # fictional prefixes, one per loan lender
+    "Sahyadri Home Finance": "SHF", "Vidyarthi Edu Finance": "VEF",
+    "Udyam Capital": "UDC", "Konkan Personal Credit": "KPC",
+}
+LOAN_ACCOUNT_DIGITS = 10
+POS_SIGMA_DIVISOR = 5.0             # [G] lognormal sigma = ln(pos_max / pos_min) / 5
+
+# Hidden borrower traits (ground truth the later steps use; never shown on the dashboard)
+RESPONSIVENESS_SD = 1.0             # [G] latent willingness/ability to pay, N(0, 1)
+PREFERRED_PAY_MODE = {              # [G]
+    "UPI": 0.35, "NACH": 0.30, "Cash": 0.15, "Cheque": 0.10, "NEFT": 0.10,
+}
+
 # ======================================================= validation
 def working_days(month):
     """Mon-Sat working days in a 'YYYY-MM' month, minus HOLIDAYS."""
