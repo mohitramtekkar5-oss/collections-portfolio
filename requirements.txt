@@ -1,4 +1,4 @@
-﻿pandas
-numpy
-openpyxl
-faker
+﻿faker==40.43.0
+numpy~=2.5.0
+pandas>=3.0
+openpyxl>=3.1
