@@ -297,6 +297,13 @@ LENDER_FILE_DATE_SHIFT = (1, 3)     # [G] lender file date differs by 1-3 days
 RNR_STREAK_THRESHOLD = 5
 BROKEN_PTP_THRESHOLD = 2
 
+# ------------------------------------------------------- Q. Messy lender files (step 4)
+LENDER_FILE_SEED_OFFSET = 2         # step 4 uses SEED + 2
+SHEET_TYPO_PCT = 0.50               # [G] files where the data sheet name has a typo (lenders with sheet_name_typo)
+MIXED_DATE_TEXT_SHARE = 0.50        # [G] of mixed-format date cells: half 'dd-mm-yyyy' text, half bare Excel serial
+CARD_EXCEL_DIGITS = 15              # [L] Excel keeps 15 significant digits; the 16th becomes 0
+EXCEL_EPOCH = (1899, 12, 30)        # [L] Excel serial day 0 (Windows date system)
+
 # ======================================================= validation
 def working_days(month):
     """Mon-Sat working days in a 'YYYY-MM' month, minus HOLIDAYS."""
