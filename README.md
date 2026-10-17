@@ -23,7 +23,10 @@ py -m pipeline.setup_db
 py -m pipeline.run --month 2026-04
 py -m pipeline.run --all --commit
 
-# 4. Test the pipeline against the generator's answer key
+# 4. Build the metric views and export them for Power BI
+py -m metrics.build                  # -> output/metrics/v_*.csv
+
+# 5. Test the pipeline and metrics against the generator's answer key
 py -m pytest -q
 ```
 
@@ -33,6 +36,7 @@ py -m pytest -q
 |---|---|
 | `generator/` | Seeded synthetic data: accounts, payments, promises, calls, visits, and messy lender files |
 | `pipeline/` | Reads each lender file, cleans it, runs data-quality checks, and loads it in one guarded transaction |
-| `tests/` | Grades the pipeline against `output/lender_files/manifest.csv` and the clean generator output |
+| `metrics/` | SQL views for resolution, roll rates, PTP, contact rate, agent scorecards and early warning - see `metrics/definitions.md` |
+| `tests/` | Grades the pipeline and metrics against the generator's answer key and hidden ground truth |
 | `output/` | Generated data (not committed - recreate it with the commands above) |
 | `data/`, `backups/`, `logs/` | Database, pre-load backups and run logs (not committed) |

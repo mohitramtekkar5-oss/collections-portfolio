@@ -1,4 +1,4 @@
-﻿"""
+"""
 simulate_months.py - step 3 of the synthetic data generator.
 
 Simulates April-September 2026, month by month. For every active account:
@@ -819,19 +819,19 @@ def report(t):
     wd = {m: len(P.working_days(m)) for m in P.REPORT_MONTHS}
     print("   visits per FOS per working day:", {m: round(v / wd[m], 1) for m, v in per_day.items()})
 
-    print("\n9. Early warning: do this month's signals predict NEXT month's roll-forward?")
-    lj = ld.merge(j[["report_month", "account_id", "month_end_status"]], on=["report_month", "account_id"])
-    nxt_status = am[["report_month", "account_id", "month_end_status"]].copy()
-    nxt_status["report_month"] = nxt_status.report_month.map(lambda m: shift_month(m, -1))
-    lj = lj.merge(nxt_status, on=["report_month", "account_id"], how="inner", suffixes=("", "_next"))
-    lj = lj[lj.bucket != "NPA"]
-    lj["rf_next"] = lj.month_end_status_next == "rolled_forward"
-    print("   (accounts in X-B3 this month and still in the book next month; no-visit compared within B2-B3)")
+    print("\n9. Early warning: do this month's signals predict FAILING TO RESOLVE next month?")
+    print("   (X-B3 accounts still in the book next month, compared within bucket; no-visit applies to B2-B3)")
+    nxt = am[["report_month", "account_id", "resolved"]].copy()
+    nxt["report_month"] = nxt.report_month.map(lambda m: shift_month(m, -1))
+    lj = ld.merge(nxt, on=["report_month", "account_id"], how="inner", suffixes=("", "_next"))
+    lj = lj[lj.bucket != "NPA"].copy()
+    lj["unresolved_next"] = ~lj.resolved_next.astype(bool)
     for flag in ["ews_broken_ptp_2plus", "ews_rnr_streak_5plus", "ews_no_visit_b2plus"]:
         base = lj[lj.bucket.isin(["B2", "B3"])] if flag == "ews_no_visit_b2plus" else lj
-        g = base.groupby(flag).rf_next.mean()
-        print(f"   {flag:24s} flagged {pct(g.get(True, float('nan')))}  vs not {pct(g.get(False, float('nan')))}"
-              f"   (n flagged = {int(base[flag].sum())})")
+        g = base.groupby(["bucket", flag]).unresolved_next.mean().unstack()
+        parts = [f"{b} {pct(g.loc[b].get(True, float('nan')))} vs {pct(g.loc[b].get(False, float('nan')))}"
+                 for b in [x for x in P.BUCKETS if x in g.index]]
+        print(f"   {flag:24s} flagged vs not: " + ",  ".join(parts) + f"   (n flagged = {int(base[flag].sum())})")
 
 
 def main():
