@@ -59,7 +59,7 @@ def csv():
 # ---------------------------------------------------------------- build / export
 def test_every_view_exported(db):
     files = {p.stem for p in db["export"].glob("v_*.csv")}
-    assert files == set(db["counts"]) and len(files) == 12
+    assert files == set(db["counts"]) and len(files) == 13
     for view, n in db["counts"].items():
         assert len(pd.read_csv(db["export"] / f"{view}.csv")) == n, view
 
@@ -119,6 +119,18 @@ def test_caller_scorecard_matches_pandas(q, csv):
         assert row.collected_regular == reg.get(k, 0)
         assert row.target == t[k]
         assert row.achievement == pytest.approx(reg.get(k, 0) / t[k], abs=1e-4)
+
+
+def test_ptp_summary_matches_pandas(q, csv):
+    v = q("SELECT bucket, SUM(ptps_due) due, SUM(ptps_kept) kept, SUM(ptps_partly_kept) partly, SUM(ptps_broken) broken "
+          "FROM v_ptp_summary GROUP BY bucket").set_index("bucket")
+    ptp = csv["ptp"].merge(csv["am"][["report_month", "account_id", "bucket"]], on=["report_month", "account_id"])
+    assert v.due.sum() == len(csv["ptp"])
+    for b, g in ptp.groupby("bucket"):
+        assert (v.loc[b, "due"], v.loc[b, "kept"], v.loc[b, "partly"], v.loc[b, "broken"]) == (
+            len(g), (g.status == "kept").sum(), (g.status == "partly_kept").sum(), (g.status == "broken").sum())
+    rate = v.kept / v.due
+    assert list(rate.loc[GP.BUCKETS]) == sorted(rate, reverse=True), "kept rate must fall from X to NPA"
 
 
 def test_planted_star_beats_planted_weak_caller(q):

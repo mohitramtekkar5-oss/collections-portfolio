@@ -26,14 +26,14 @@ one lender reports the RBI-style label and the pipeline derives the agency bucke
 | Transition matrix | Bucket this month -> bucket next month, or the exit reason: `cured`, `settled`, `recalled`, `allocation_ended` | Shows where every account went; nothing is "missing". |
 | Day-of-month curve | Non-reversed payments by pay date | Salary-week peak and card due-date peak. |
 
-## Agents (`v_caller_monthly`, `v_fos_monthly`, `v_attribution_gap`)
+## Agents and promises (`v_caller_monthly`, `v_ptp_summary`, `v_fos_monthly`, `v_attribution_gap`)
 
 | Metric | Definition | Why this way |
 |---|---|---|
 | Working days | Days on which the call centre made calls | Taken from the data, not a hard-coded calendar. |
 | Contact rate (attempt) | Right-party contacts (PTP, CB, RTP, PAID) / call attempts | Dialler efficiency. |
 | Contact rate (account) | Accounts contacted at least once / accounts called | Reach of the book. |
-| PTP kept rate | Kept / promises due in the month, by count and by amount | **Partly kept is not kept** - counting it would inflate the rate from ~58% to ~74%. |
+| PTP kept rate | Kept / promises due in the month, by count and by amount. By caller in `v_caller_monthly`, by caller x bucket x product in `v_ptp_summary` | **Partly kept is not kept** - counting it would inflate the rate from ~58% to ~74%. |
 | Collection credited | Non-reversed payments credited to the caller | Collection follows the **credited** caller, as incentives do. `v_attribution_gap` shows how much is credited to someone other than the assigned caller. |
 | Achievement | Regular collection (excluding settlements) / monthly target | Targets are set on regular collection; one settlement should not decide an agent's month. |
 | FOS productivity | Visits per working day; outcome mix; resolution of visited vs unvisited B2+ accounts | |

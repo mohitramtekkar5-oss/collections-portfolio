@@ -11,6 +11,7 @@ DROP VIEW IF EXISTS v_roll_rates;
 DROP VIEW IF EXISTS v_roll_matrix;
 DROP VIEW IF EXISTS v_collection_daily;
 DROP VIEW IF EXISTS v_caller_monthly;
+DROP VIEW IF EXISTS v_ptp_summary;
 DROP VIEW IF EXISTS v_fos_monthly;
 DROP VIEW IF EXISTS v_ews_flags;
 DROP VIEW IF EXISTS v_ews_backtest;
@@ -143,6 +144,23 @@ LEFT JOIN calls c ON c.report_month = b.report_month AND c.agent_id = b.agent_id
 LEFT JOIN ptp p   ON p.report_month = b.report_month AND p.agent_id = b.agent_id
 LEFT JOIN coll k  ON k.report_month = b.report_month AND k.agent_id = b.agent_id
 LEFT JOIN tgt t   ON t.report_month = b.report_month AND t.agent_id = b.agent_id;
+
+-- Promise-to-pay outcomes by caller, bucket and product (PTP tracker page)
+-- Kept rate = kept / due; partly kept is reported separately, never counted as kept.
+CREATE VIEW v_ptp_summary AS
+SELECT p.report_month, p.agent_id, m.bucket, m.product,
+       COUNT(*)                                        AS ptps_due,
+       SUM(p.status = 'kept')                          AS ptps_kept,
+       SUM(p.status = 'partly_kept')                   AS ptps_partly_kept,
+       SUM(p.status = 'broken')                        AS ptps_broken,
+       SUM(p.repromised)                               AS ptps_repromised,
+       SUM(p.promised_amount)                          AS promised_amount,
+       SUM(CASE WHEN p.status = 'kept' THEN p.promised_amount ELSE 0 END) AS kept_amount,
+       SUM(CASE WHEN p.status IN ('kept', 'partly_kept') THEN COALESCE(p.actual_amount, 0) ELSE 0 END) AS collected_against_ptp,
+       ROUND(1.0 * SUM(p.status = 'kept') / COUNT(*), 4) AS ptp_kept_rate
+FROM agency_ptp_tracker p
+JOIN agency_accounts_monthly m ON m.report_month = p.report_month AND m.account_id = p.account_id
+GROUP BY p.report_month, p.agent_id, m.bucket, m.product;
 
 -- Field officer scorecard
 CREATE VIEW v_fos_monthly AS
